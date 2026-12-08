@@ -72,6 +72,8 @@ has nothing to do takes a break in the lounge.
 
 ## ⚡ Quick start
 
+> Install this project from [GitHub Releases](https://github.com/gingerthighs/opencode-pixel-office/releases/latest) or follow the steps below. The unscoped npm package `opencode-pixel-office` is a different project.
+
 ```bash
 git clone https://github.com/gingerthighs/opencode-pixel-office.git
 cd opencode-pixel-office
