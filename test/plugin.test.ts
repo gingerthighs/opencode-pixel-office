@@ -13,7 +13,7 @@ async function config(t: TestContext) {
   const before = names.map((key) => process.env[key]);
   for (const key of names) delete process.env[key];
   t.after(() => names.forEach((key, i) => { if (before[i] === undefined) delete process.env[key]; else process.env[key] = before[i]; }));
-  return { port, host: "127.0.0.1", token: "regression-token", debug: false };
+  return { port, host: "127.0.0.1", token: "test", debug: false };
 }
 
 test("v1 SDK HTTP errors reach the UI for both interrupt and permission replies", async (t) => {
