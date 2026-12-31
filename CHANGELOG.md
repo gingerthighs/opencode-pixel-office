@@ -3,7 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.1] – 2026-12-31
+
+The Git history was cleaned up (authors and commit messages only, no code). If you cloned the repository before this
+release, `git pull` fails once; clone it again or run `git fetch --tags --force && git reset --hard origin/master`
+(this discards local changes).
 
 ### Fixed
 
@@ -48,5 +52,5 @@ First public release.
 - Security: localhost-only default, optional token, DNS-rebinding protection, nonce-protected controls,
   strict CSP, embedded font, opt-in debug sampling.
 
-[Unreleased]: https://github.com/gingerthighs/opencode-pixel-office/compare/v0.1.0...HEAD
+[0.1.1]: https://github.com/gingerthighs/opencode-pixel-office/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/gingerthighs/opencode-pixel-office/releases/tag/v0.1.0

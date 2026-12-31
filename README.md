@@ -8,7 +8,7 @@ An opencode plugin that starts a tiny web server inside the opencode process and
 delegation into office life: the boss hands out assignments on paper, the team works at their desks, and whoever
 has nothing to do takes a break in the lounge.
 
-![Version](https://img.shields.io/badge/version-0.1.0-ffd43b)
+![Version](https://img.shields.io/badge/version-0.1.1-ffd43b)
 ![opencode](https://img.shields.io/badge/opencode-1.x%20%7C%202.x-ffd43b)
 ![oh-my-opencode](https://img.shields.io/badge/oh--my--opencode-slim%20%26%20classic-7048e8)
 ![Node](https://img.shields.io/badge/build-node%20%E2%89%A5%2022.18-339933?logo=node.js&logoColor=white)
