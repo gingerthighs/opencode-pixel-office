@@ -3,6 +3,29 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Several approvals or questions open in one session at the same time: answering one no longer hides the others.
+  They are shown one after another, oldest first.
+- Clicks on rows in the side panel, the needs-attention queue and the timeline got lost when the row was refreshed
+  while the mouse button was down; keyboard focus now survives a refresh, too.
+- Forwarding between opencode processes got stuck for good once the backlog exceeded 5 MB. It is now sent in small
+  batches and without tool results.
+- After another opencode process took over the port, forwarded sessions lost their title, agent name and parent.
+- Closing or hot-reloading the plugin could hang while a browser kept a spare connection open.
+- The installer overwrote an unreadable `pixel-office.json` (and with it the token). It now stops with a message, the
+  plugin logs a warning, and files saved with a BOM work.
+- An empty or invalid port setting falls back to the next source instead of the default.
+- Malformed requests are answered with `400`/`401` instead of `500`.
+- Memory: browsers that stop reading are disconnected, and text of interrupted runs is released.
+
+### Changed
+
+- Scrollbars and form controls follow the dark theme.
+- Tests and type checks run on every pull request (Linux, macOS, Windows).
+
 ## [0.1.0] – 2026-10-25
 
 First public release.
@@ -25,4 +48,5 @@ First public release.
 - Security: localhost-only default, optional token, DNS-rebinding protection, nonce-protected controls,
   strict CSP, embedded font, opt-in debug sampling.
 
+[Unreleased]: https://github.com/gingerthighs/opencode-pixel-office/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/gingerthighs/opencode-pixel-office/releases/tag/v0.1.0

@@ -124,3 +124,58 @@ test("closing during a failed forward cancels retry and prevents server resurrec
   await follower.close(); await pending; await follower.start(); await follower.flush();
   assert.equal(attempts, 1); assert.equal(follower.serving, false);
 });
+
+test("a backlog larger than one request arrives in several batches, without tool results", async (t) => {
+  const owner = instance(); t.after(() => owner.close()); await owner.start();
+  const follower = instance(owner.port); t.after(() => follower.close()); await follower.start();
+  const source = follower.addController(async () => {});
+  const sizes: number[] = [];
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url: string | URL | Request, opts?: RequestInit) => {
+    sizes.push(String(opts?.body).length);
+    return realFetch(url, opts);
+  });
+  source.ingest(session("remote"));
+  const part = (id: string, extra: object) => ({ type: "message.part.updated", properties: { part: { id, sessionID: "remote", ...extra } } });
+  for (let i = 0; i < 12; i++) source.ingest(part(`t${i}`, { type: "text", text: `${i} ` + "x".repeat(600_000), time: { end: 1 } }));
+  source.ingest(part("huge", { type: "text", text: "y".repeat(6_000_000) }));
+  source.ingest(part("tool", { type: "tool", tool: "read", callID: "c", state: { status: "completed", input: { filePath: "/a/photo.png" }, output: "z".repeat(6_000_000), attachments: [{ url: "data:" }] } }));
+  await follower.flush();
+  const state = JSON.parse((await http(owner.port, "/api/state")).body);
+  assert.equal(state.agents[0].feed.filter((f: { kind: string }) => f.kind === "text").length, 12);
+  assert.equal(state.agents[0].tool.state, "completed", "events after an undeliverable one still arrive");
+  assert.equal(state.agents[0].tool.title, "photo.png");
+  assert.ok(sizes.length > 1 && Math.max(...sizes) < 2 * 1024 * 1024, `batch sizes: ${sizes}`);
+});
+
+test("sessions are announced again when another server owns the port", { timeout: 10_000 }, async (t) => {
+  const first = instance(); await first.start(); const port = first.port;
+  const announce = (ingest: (ev: object) => void) => {
+    ingest({ type: "session.updated", properties: { info: { id: "root", title: "My task" } } });
+    ingest({ type: "session.updated", properties: { info: { id: "kid", parentID: "root", agent: "explorer" } } });
+  };
+  const busy = { type: "session.status", properties: { sessionID: "kid", status: { type: "busy" } } };
+  const check = async () => {
+    const state = JSON.parse((await http(port, "/api/state")).body);
+    assert.deepEqual(state.rooms.map((r: { title: string }) => r.title), ["My task"]);
+    const kid = state.agents.find((a: { id: string }) => a.id === "kid");
+    assert.deepEqual([kid.name, kid.parentId, kid.status], ["explorer", "root", "busy"]);
+  };
+  const follower = instance(port); t.after(() => follower.close()); await follower.start();
+  const source = follower.addController(async () => {}, announce);
+  announce(source.ingest); source.ingest(busy);
+  await follower.flush(); await check();
+
+  // a different process takes the port: the follower keeps forwarding, but to an empty office
+  await first.close();
+  const second = instance(port); await second.start();
+  source.ingest(busy); await follower.flush(); await follower.flush(); await check();
+
+  // nobody is left: the follower takes over itself
+  await second.close();
+  const realNow = Date.now;
+  t.mock.method(Date, "now", () => realNow() + 11_000);
+  source.ingest(busy); await follower.flush();
+  assert.equal(follower.serving, true);
+  await check();
+});

@@ -38,6 +38,8 @@ interface Entry {
   todoSummary: string;
   msgs: Map<string, { tokens: number; cost: number }>;
   seen: Set<string>;
+  /** open approvals and questions, oldest first; the first one is shown as agent.ask */
+  asks: { ask: Ask; at: number }[];
   /** callID → file path, remembered from running tool events (completion events may lack input) */
   toolPaths: Map<string, string>;
   firstObservedAt: number;
@@ -175,7 +177,7 @@ export class Store {
           const pats: unknown[] = Array.isArray(p.patterns) ? p.patterns : p.pattern ? [p.pattern].flat() : [];
           const title = String(p.title ?? p.permission ?? p.type ?? "permission");
           const detail = pats.length ? head(pats.map(String).join(", "), 200) : undefined;
-          this.setWaiting(p.sessionID, true, title, ops, { kind: "permission", id: str(p.id) ?? str(p.requestID), title, detail });
+          this.addAsk(p.sessionID, { kind: "permission", id: str(p.id) ?? str(p.requestID), title, detail }, ops);
           break;
         }
         case "question.asked": {
@@ -184,14 +186,17 @@ export class Store {
           const title = String(p.title ?? q?.question ?? q?.header ?? "question");
           const raw = p.options ?? q?.options;
           const options = Array.isArray(raw) ? raw.map((o: any) => String(o?.label ?? o)).filter(Boolean).slice(0, 8) : undefined;
-          this.setWaiting(p.sessionID, true, title, ops, { kind: "question", id: str(p.id) ?? str(p.requestID), title, options });
+          this.addAsk(p.sessionID, { kind: "question", id: str(p.id) ?? str(p.requestID), title, options }, ops);
           break;
         }
         case "permission.replied":
         case "question.replied":
-        case "question.rejected":
-          if (p.sessionID) this.setWaiting(p.sessionID, false, "", ops);
+        case "question.rejected": {
+          if (!p.sessionID) break;
+          const kind = ev.type === "permission.replied" ? "permission" : "question";
+          this.settleAsk(p.sessionID, kind, str(p.requestID) ?? str(p.permissionID) ?? str(p.id), ops);
           break;
+        }
       }
     } catch {
       // swallow: a malformed event must never break opencode
@@ -312,6 +317,7 @@ export class Store {
         todoSummary: "",
         msgs: new Map(),
         seen: new Set(),
+        asks: [],
         toolPaths: new Map(),
         firstObservedAt: now,
         intervals: [],
@@ -387,9 +393,7 @@ export class Store {
     let next = s;
     const clearedAsk = s === "idle" && (a.waiting || !!a.ask);
     if (s === "idle") {
-      a.waiting = false;
-      a.ask = undefined;
-      a.waitingSince = undefined;
+      this.clearAsks(e);
       a.outcome = a.failure ? "failed" : a.outcome === "interrupted" ? "interrupted" : "completed";
       a.completedAt ??= this.clock();
       if (a.parentId) next = "done";
@@ -418,16 +422,40 @@ export class Store {
     this.emit(e, ops);
   }
 
-  private setWaiting(id: string, waiting: boolean, what: string, ops: Op[], ask?: Ask) {
+  /** Tools run in parallel, so one session can have several requests open at once. */
+  private addAsk(id: string, ask: Ask, ops: Op[]) {
     const e = this.ensure(id, ops);
-    const a = e.agent;
-    if (a.waiting === waiting && !ask && (waiting || !a.ask)) return;
-    if (waiting && (!a.waiting || ask?.id !== a.ask?.id || ask?.kind !== a.ask?.kind)) a.waitingSince = this.clock();
-    if (!waiting) a.waitingSince = undefined;
-    if (waiting && (!a.waiting || ask?.id !== a.ask?.id)) this.log(e, "ask", `waiting: ${head(what, 120)}`, ops);
-    a.waiting = waiting;
-    a.ask = waiting ? ask : undefined;
+    const known = e.asks.find((x) => x.ask.kind === ask.kind && x.ask.id === ask.id);
+    if (known) known.ask = ask;
+    else {
+      e.asks.push({ ask, at: this.clock() });
+      this.log(e, "ask", `waiting: ${head(ask.title, 120)}`, ops);
+    }
+    this.showAsk(e);
     this.emit(e, ops);
+  }
+
+  /** A reply settles only the request it names; without an id it settles every request of that kind. */
+  private settleAsk(id: string, kind: Ask["kind"], requestID: string | undefined, ops: Op[]) {
+    const e = this.ensure(id, ops);
+    const open = e.asks.filter(({ ask }) => ask.kind !== kind || (!!requestID && !!ask.id && ask.id !== requestID));
+    if (open.length === e.asks.length) return;
+    e.asks = open;
+    this.showAsk(e);
+    this.emit(e, ops);
+  }
+
+  private clearAsks(e: Entry) {
+    e.asks = [];
+    this.showAsk(e);
+  }
+
+  /** The oldest request stays in front, so a new one never swaps the buttons under the cursor. */
+  private showAsk(e: Entry) {
+    const next = e.asks[0];
+    e.agent.waiting = !!next;
+    e.agent.ask = next?.ask;
+    e.agent.waitingSince = next?.at;
   }
 
   private onError(p: any, ops: Op[]) {
@@ -443,9 +471,7 @@ export class Store {
     const msg = err.data?.message ?? err.message ?? err.name ?? "error";
     e.agent.failure = { at: this.clock(), message: head(String(msg), 200) };
     e.agent.outcome = "failed";
-    e.agent.waiting = false;
-    e.agent.ask = undefined;
-    e.agent.waitingSince = undefined;
+    this.clearAsks(e);
     this.log(e, "error", head(String(msg), 200), ops);
     if (e.agent.status !== "error") {
       e.agent.status = "error";

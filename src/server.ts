@@ -28,8 +28,13 @@ export interface HubOptions {
 /** header the plugin sends when forwarding events; a custom header forces a CORS preflight in browsers */
 export const INGEST_HEADER = "x-pixel-office";
 
+/** identifies the answering server, so forwarding processes notice when another one took over the port */
+export const HUB_HEADER = "x-pixel-office-hub";
+
 const COOKIE = "po_token";
-const MAX_BODY = 5 * 1024 * 1024;
+export const MAX_BODY = 5 * 1024 * 1024;
+/** unsent bytes after which a stalled browser is dropped; it reconnects and gets a fresh snapshot */
+const MAX_CLIENT_BACKLOG = 32 * 1024 * 1024;
 
 const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
@@ -72,7 +77,20 @@ function safeEqual(a: string, b: string) {
 function readCookie(req: IncomingMessage, name: string): string | undefined {
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const [k, ...v] = part.trim().split("=");
-    if (k === name) return decodeURIComponent(v.join("="));
+    if (k !== name) continue;
+    try {
+      return decodeURIComponent(v.join("="));
+    } catch {
+      return; // malformed value: same as no cookie
+    }
+  }
+}
+
+function parseJson(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
   }
 }
 
@@ -151,6 +169,7 @@ export class Hub {
   private timers: ReturnType<typeof setInterval>[] = [];
   /** per-process secret embedded in the page; control requests must echo it (blocks cross-site POSTs) */
   private nonce = randomBytes(16).toString("hex");
+  private id = randomBytes(8).toString("hex");
   private controller?: Controller;
 
   constructor(store: Store, opts: HubOptions) {
@@ -190,8 +209,16 @@ export class Hub {
 
   broadcast(ops: Op[]) {
     if (!ops.length || !this.clients.size) return;
-    const msg = `event: ops\ndata: ${JSON.stringify(ops)}\n\n`;
-    for (const c of this.clients) c.write(msg);
+    this.write(`event: ops\ndata: ${JSON.stringify(ops)}\n\n`);
+  }
+
+  private write(msg: string) {
+    for (const c of this.clients) {
+      if (c.writableLength > MAX_CLIENT_BACKLOG) {
+        this.clients.delete(c);
+        c.destroy();
+      } else c.write(msg);
+    }
   }
 
   listen(): Promise<void> {
@@ -209,9 +236,7 @@ export class Hub {
         this.server = server;
         this.timers.push(
           setInterval(() => this.broadcast(this.store.tick()), 250),
-          setInterval(() => {
-            for (const c of this.clients) c.write(": ping\n\n");
-          }, 15_000),
+          setInterval(() => this.write(": ping\n\n"), 15_000),
         );
         for (const t of this.timers) (t as { unref?: () => void }).unref?.();
         resolve();
@@ -226,7 +251,11 @@ export class Hub {
     this.clients.clear();
     const s = this.server;
     this.server = undefined;
-    if (s) await new Promise<void>((r) => s.close(() => r()));
+    if (!s) return;
+    const closed = new Promise<void>((r) => s.close(() => r()));
+    // browsers keep spare connections open that never sent a request; close() alone would wait for them
+    s.closeAllConnections();
+    await closed;
   }
 
   private authorized(req: IncomingMessage, url: URL): boolean {
@@ -251,7 +280,7 @@ export class Hub {
       if (typeof nonce !== "string" || !safeEqual(nonce, this.nonce)) return this.send(res, 403, "text/plain", "bad nonce");
       const allowed = this.controlAllowed(req);
       if (!allowed.ok) return this.send(res, 403, "text/plain", allowed.reason ?? "forbidden");
-      const body = JSON.parse((await readBody(req)) || "{}");
+      const body = parseJson(await readBody(req));
       if (!isControl(body)) {
         return this.send(res, 400, "text/plain", "bad request");
       }
@@ -269,10 +298,9 @@ export class Hub {
       if (!ok) return this.send(res, 401, "text/plain", "unauthorized");
       // web pages cannot add custom headers cross-origin without a preflight, which is never answered
       if (req.headers[INGEST_HEADER] !== "ingest") return this.send(res, 403, "text/plain", "missing ingest header");
-      const body = await readBody(req);
-      const payload = JSON.parse(body || "{}");
-      const events: BusEvent[] = payload.events ?? [];
-      if (!Array.isArray(events)) return this.send(res, 400, "text/plain", "bad events");
+      const payload = parseJson(await readBody(req));
+      const events: BusEvent[] = payload?.events ?? [];
+      if (!payload || !Array.isArray(events)) return this.send(res, 400, "text/plain", "bad events");
       if (payload.owner !== undefined) {
         // Callbacks are exclusively local; never accept an arbitrary remote URL.
         if (!isLoopback(req.socket.remoteAddress) || !isForwarder(payload.owner) ||
@@ -282,7 +310,7 @@ export class Hub {
         this.opts.onForward?.(payload.owner, payload.sessions);
       }
       for (const ev of events) this.ingest(ev);
-      return this.send(res, 204, "text/plain", "");
+      return this.send(res, 204, "text/plain", "", { [HUB_HEADER]: this.id });
     }
 
     if (!this.authorized(req, url)) {

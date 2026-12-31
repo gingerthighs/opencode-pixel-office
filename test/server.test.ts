@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { ControlRelay, Hub, hostAllowed, hostName, INGEST_HEADER } from "../src/server.ts";
 import { Store } from "../src/store.ts";
 import { http } from "./http.ts";
@@ -146,4 +148,39 @@ test("SSE reconnect restores archived history; live history ops and server resta
   t.after(() => restarted.close()); await restarted.listen();
   await stream(restarted.port);
   assert.equal(client.history.size, 0);
+});
+
+test("close does not wait for spare browser connections that never sent a request", { timeout: 5000 }, async (t) => {
+  const hub = new Hub(new Store(), { port: 0, host: "127.0.0.1", html: "", js: "" });
+  await hub.listen();
+  const socket = connect(hub.port, "127.0.0.1");
+  t.after(() => socket.destroy());
+  await once(socket, "connect");
+  await http(hub.port, "/healthz"); // the server has seen the spare connection by now
+  await hub.close();
+});
+
+test("malformed bodies and cookies are client errors, not crashes", async (t) => {
+  const hub = new Hub(new Store(), { port: 0, host: "127.0.0.1", html: "", js: "", token: "secret" });
+  await hub.listen(); t.after(() => hub.close());
+  const headers = { authorization: "Bearer secret", [INGEST_HEADER]: "ingest" };
+  for (const body of ["{", "null", "", '{"events":{}}']) {
+    assert.equal(await call(hub.port, "/api/ingest", { method: "POST", headers, body }), 400, JSON.stringify(body));
+  }
+  assert.equal(await call(hub.port, "/api/state", { headers: { cookie: "po_token=%zz" } }), 401);
+  assert.equal(await call(hub.port, "/api/state", { headers: { cookie: "po_token=secret" } }), 200);
+});
+
+test("a browser that stops reading is dropped instead of buffering without limit", { timeout: 10_000 }, async (t) => {
+  const hub = new Hub(new Store(), { port: 0, host: "127.0.0.1", html: "", js: "" });
+  await hub.listen(); t.after(() => hub.close());
+  const socket = connect(hub.port, "127.0.0.1");
+  t.after(() => socket.destroy());
+  socket.on("error", () => {});
+  socket.pause();
+  socket.write("GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n");
+  while (!hub.clientCount) await new Promise((r) => setTimeout(r, 5));
+  const ops: Op[] = [{ op: "feed", id: "x", entry: { ts: 0, kind: "text", text: "a".repeat(1024 * 1024) } }];
+  for (let i = 0; i < 60 && hub.clientCount; i++) hub.broadcast(ops);
+  assert.equal(hub.clientCount, 0);
 });

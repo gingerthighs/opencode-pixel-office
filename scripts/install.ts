@@ -3,10 +3,10 @@
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG_FILE, opencodeConfigDir } from "../src/config.ts";
+import { CONFIG_FILE, opencodeConfigDir, readConfigFile } from "../src/config.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN = "pixel-office.js";
@@ -114,6 +114,9 @@ if (args.uninstall) {
   process.exit(0);
 }
 
+// never overwrite settings we cannot read: they may hold the access token
+const current = readConfigFile(process.env, (message) => fail(`${message}\n  Fix or delete the file and run the installer again. Nothing was changed.`));
+
 // 1. build
 const dist = join(ROOT, "dist", PLUGIN);
 if (!args.skipBuild) {
@@ -137,12 +140,6 @@ const settings: Record<string, unknown> = {};
 if (args.port !== undefined) settings.port = args.port;
 if (args.host !== undefined) settings.host = args.host;
 if (args.token !== undefined) settings.token = args.token === "auto" ? randomBytes(18).toString("base64url") : args.token;
-let current: Record<string, unknown> = {};
-try {
-  current = JSON.parse(readFileSync(configFile, "utf8"));
-} catch {
-  // no file yet
-}
 const merged = { ...current, ...settings };
 if (Object.keys(settings).length) {
   mkdirSync(configDir, { recursive: true });

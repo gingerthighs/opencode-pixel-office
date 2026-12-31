@@ -3,7 +3,7 @@
 
 import type { Plugin } from "@opencode-ai/plugin";
 import { HTML, JS } from "./assets.generated.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, readConfigFile } from "./config.ts";
 import { Instance, type Log, type Sink } from "./instance.ts";
 import type { BusEvent } from "./store.ts";
 import { sample, setSampling, toolEvent, V2Mapper } from "./v2.ts";
@@ -32,7 +32,7 @@ async function acquire(options: Record<string, unknown>, log: Log): Promise<Inst
   g[KEY] ??= {
     build: BUILD,
     instance: (async () => {
-      const cfg = loadConfig(options);
+      const cfg = loadConfig(options, process.env, readConfigFile(process.env, (message) => log("warn", message)));
       setSampling(cfg.debug);
       const inst = new Instance(cfg, log, { html: HTML, js: JS });
       await inst.start();
@@ -75,7 +75,7 @@ const server: Plugin = async (input, options) => {
     } else {
       checkControlResult(await c.postSessionIdPermissionsPermissionId({ path: { id: req.sessionID, permissionID: req.requestID }, body: { response: req.decision }, throwOnError: true }));
     }
-  });
+  }, (ingest) => inst.seed(client, ingest));
   void inst.seed(client, source.ingest);
   return {
     event: async ({ event }) => {
@@ -106,7 +106,7 @@ const setup = async (ctx: any): Promise<() => Promise<void>> => {
       if (typeof ctx.permission?.reply !== "function") throw new Error("permission.reply is not available");
       checkControlResult(await ctx.permission.reply({ sessionID: req.sessionID, requestID: req.requestID, decision: req.decision }));
     }
-  });
+  }, (ingest) => seedV2(ctx, ingest));
   disposers.push(source.dispose);
 
   for (const phase of ["before", "after"] as const) {

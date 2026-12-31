@@ -105,3 +105,30 @@ test("tool hooks become tool parts; subagent counts as delegation", () => {
   assert.equal(store.agent("s")?.tool?.state, "error");
   assert.equal(toolEvent({}, "before"), undefined);
 });
+
+test("v2 replies settle only the request they name", () => {
+  const ask = (id: string) => ({ type: "permission.asked", data: { id, sessionID: "s", action: "bash", resources: ["npm test"] } });
+  const store = run([
+    { type: "session.created", data: { sessionID: "s" } },
+    ask("p1"), ask("p2"),
+    { type: "form.created", data: { form: { id: "f1", sessionID: "s", title: "Pick one" } } },
+    { type: "permission.replied", data: { sessionID: "s", requestID: "p1", reply: "once" } },
+  ]);
+  assert.equal(store.agent("s")?.ask?.id, "p2");
+  const mapper = new V2Mapper();
+  for (const m of mapper.map({ type: "form.cancelled", data: { id: "f1", sessionID: "s" } })) store.apply(m);
+  assert.equal(store.agent("s")?.ask?.id, "p2");
+  for (const m of mapper.map({ type: "permission.replied", data: { sessionID: "s", requestID: "p2", reply: "reject" } })) store.apply(m);
+  assert.equal(store.agent("s")?.waiting, false);
+});
+
+test("v2 text streams of an interrupted run are forgotten", () => {
+  const mapper = new V2Mapper();
+  const streams = (mapper as unknown as { streams: Map<string, unknown> }).streams;
+  for (const sessionID of ["s", "other"]) {
+    mapper.map({ type: "session.text.delta", data: { sessionID, assistantMessageID: "m", ordinal: 0, delta: "half a sen" } });
+  }
+  assert.equal(streams.size, 2);
+  mapper.map({ type: "session.execution.interrupted", data: { sessionID: "s" } });
+  assert.equal(streams.size, 1);
+});

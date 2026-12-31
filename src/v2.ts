@@ -41,6 +41,11 @@ export class V2Mapper {
     if (this.toolNames.size > 2000) this.toolNames.delete(this.toolNames.keys().next().value!);
   }
 
+  /** a run that was stopped mid-stream never sends "ended" for its open texts */
+  private dropStreams(sid: string) {
+    for (const key of this.streams.keys()) if (key.startsWith(sid + ":")) this.streams.delete(key);
+  }
+
   private toolPart(sid: string, id: string, name: string, state: Rec): BusEvent {
     const tool = name.toLowerCase() === "subagent" ? "task" : name;
     return { type: "message.part.updated", properties: { part: { id, callID: id, sessionID: sid, messageID: "v2", type: "tool", tool, state } } };
@@ -52,6 +57,7 @@ export class V2Mapper {
     // form.* events nest the session under data.form
     const sid = str(p.sessionID) ?? str(p.form?.sessionID);
     const out: BusEvent[] = [];
+    if (sid && /^session\.(deleted|execution\.(succeeded|failed|interrupted))$/.test(type)) this.dropStreams(sid);
 
     switch (type) {
       case "session.created":
@@ -143,7 +149,7 @@ export class V2Mapper {
         }
         return out;
       case "permission.replied":
-        if (sid) out.push({ type, properties: { sessionID: sid } });
+        if (sid) out.push({ type, properties: { sessionID: sid, requestID: str(p.requestID) } });
         return out;
       case "form.created":
         if (sid && sid !== "global") {
@@ -155,7 +161,7 @@ export class V2Mapper {
         return out;
       case "form.replied":
       case "form.cancelled":
-        if (sid && sid !== "global") out.push({ type: "question.replied", properties: { sessionID: sid } });
+        if (sid && sid !== "global") out.push({ type: "question.replied", properties: { sessionID: sid, requestID: str(p.id) } });
         return out;
     }
 
