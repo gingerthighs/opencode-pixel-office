@@ -178,3 +178,23 @@ test("asks carry request ids and details; write tools collect files", () => {
   assert.equal(a.edits, 3);
   assert.deepEqual(a.files, ["/x/b.ts", "/x/a.ts"]);
 });
+
+test("parallel requests stay open until each one is answered, oldest first", () => {
+  const { store, ev } = setup();
+  ev("session.created", { info: { id: "s" } });
+  ev("session.status", { sessionID: "s", status: { type: "busy" } });
+  ev("permission.asked", { id: "p1", sessionID: "s", permission: "bash" });
+  ev("permission.asked", { id: "p2", sessionID: "s", permission: "edit" });
+  ev("question.asked", { id: "q1", sessionID: "s", title: "Which DB?" });
+  assert.equal(store.agent("s")?.ask?.id, "p1", "a new request does not replace the visible one");
+  ev("permission.replied", { sessionID: "s", requestID: "p2", reply: "once" });
+  assert.equal(store.agent("s")?.ask?.id, "p1");
+  ev("permission.replied", { sessionID: "s", requestID: "p2", reply: "once" });
+  assert.equal(store.agent("s")?.ask?.id, "p1", "a repeated reply settles nothing else");
+  ev("permission.replied", { sessionID: "s", permissionID: "p1", response: "once" });
+  assert.equal(store.agent("s")?.ask?.id, "q1", "opencode 1.x names the field permissionID");
+  assert.equal(store.agent("s")?.waiting, true);
+  ev("question.replied", { sessionID: "s" });
+  assert.equal(store.agent("s")?.waiting, false, "a reply without an id settles all requests of its kind");
+  assert.equal(store.agent("s")?.waitingSince, undefined);
+});

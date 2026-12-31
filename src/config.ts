@@ -33,15 +33,30 @@ export function opencodeConfigDir(env: Record<string, string | undefined> = proc
 
 export const CONFIG_FILE = "pixel-office.json";
 
-/** `<config dir>/pixel-office.json` — written by the installer; missing or broken files are ignored */
-export function readConfigFile(env: Record<string, string | undefined> = process.env): Record<string, unknown> {
+/**
+ * `<config dir>/pixel-office.json` — written by the installer. A missing file is fine; a broken one is
+ * reported to `onError` and otherwise treated as empty.
+ */
+export function readConfigFile(
+  env: Record<string, string | undefined> = process.env,
+  onError: (message: string) => void = () => {},
+): Record<string, unknown> {
+  const path = join(opencodeConfigDir(env), CONFIG_FILE);
   try {
-    const parsed = JSON.parse(readFileSync(join(opencodeConfigDir(env), CONFIG_FILE), "utf8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
+    // Notepad and Windows PowerShell save UTF-8 with a BOM, which JSON.parse rejects
+    const parsed = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    onError(`${path} must contain a JSON object – its settings are ignored.`);
+  } catch (err) {
+    if ((err as { code?: string }).code !== "ENOENT") onError(`${path} cannot be read – its settings are ignored: ${String(err)}`);
   }
+  return {};
 }
+
+const validPort = (v: unknown): number | undefined => {
+  const port = typeof v === "string" || typeof v === "number" ? Number(v) : NaN;
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+};
 
 /**
  * Precedence: env vars > plugin options from opencode.json (`["opencode-pixel-office", { port, host, token }]`)
@@ -53,9 +68,8 @@ export function loadConfig(
   env: Record<string, string | undefined> = process.env,
   file: Record<string, unknown> = readConfigFile(env),
 ): Config {
-  const port = Number(env.PIXEL_OFFICE_PORT ?? opts.port ?? file.port ?? 4777);
   return {
-    port: Number.isInteger(port) && port > 0 && port < 65536 ? port : 4777,
+    port: validPort(env.PIXEL_OFFICE_PORT) ?? validPort(opts.port) ?? validPort(file.port) ?? 4777,
     host: str(env.PIXEL_OFFICE_HOST) ?? str(opts.host) ?? str(file.host) ?? "127.0.0.1",
     token: str(env.PIXEL_OFFICE_TOKEN) ?? str(opts.token) ?? str(file.token),
     allowedHosts: list(env.PIXEL_OFFICE_ALLOWED_HOSTS) ?? list(opts.allowedHosts) ?? list(file.allowedHosts) ?? [],

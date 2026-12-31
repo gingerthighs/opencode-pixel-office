@@ -301,7 +301,8 @@ flowchart LR
   `ctx.session.get`.
 - **Several opencode processes:** the first one owns the port, the others forward their events via
   `POST /api/ingest`. Failed batches retry in order with bounded backoff (backlog of up to 5,000 events). Approvals
-  and stop requests are routed back to the process that owns the session.
+  and stop requests are routed back to the process that owns the session. When the port changes hands, the others
+  announce their sessions again.
 - **Hot reload:** when the plugin file changes, the new version takes over from the old server.
 
 ## 🩺 Troubleshooting

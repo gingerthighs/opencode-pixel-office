@@ -36,6 +36,10 @@ export class Element {
       ? () => ({ data: new Uint8ClampedArray(this.width * this.height * 4) }) : () => {} });
   }
   toDataURL() { return "data:image/png;base64,test"; }
+  querySelector(): Element | null { return null; }
+  querySelectorAll(tag: string): Element[] { return descendants(this).slice(1).filter((n) => n.tag === tag); }
+  contains(node: Element): boolean { return descendants(this).includes(node); }
+  focus() { (document as unknown as { activeElement: Element }).activeElement = this; }
   find(text: string): Element | undefined {
     if (this.tag === "button" && this.textContent === text) return this;
     for (const child of this.children) { const found = child.find(text); if (found) return found; }
